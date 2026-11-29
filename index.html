@@ -66,19 +66,164 @@ const x=by('classes',editId);
 const canNew=role==='admin';
 let f='';
 if(showEditor&&(canNew||x.id)){
-f=form('classes',hidden('id',x.id||'')+(canNew?textField('班级名称','name',x.name)+choose('任课教师','teacherId',options('users',u=>u.realName||u.name,u=>u.role==='teacher'),x.teacherId):hidden('name',x.name)+hidden('teacherId',x.teacherId))+
+f=form('classes',hidden('id',x.id||'')+(canNew?textField('班级名称','name',x.name)+choose('任课教师','teacherId',options('users',u=>u.realName||u.name,u=>u.role==='teacher'),x.teacherId,false):hidden('name',x.name)+hidden('teacherId',x.teacherId))+
 field('接受本班录课申请','allowRecord','checkbox',x.allowRecord?'checked':'')+field('允许上传作业','allowHomework','checkbox',x.allowHomework?'checked':''),'保存课堂设置',x.id?'修改班级':'新建班级');}
-return heading('班级与课堂设置')+(canNew?act('新建班级','new'):'')+f+sec('班级列表',listOr(arr('classes'),c=>card(c.name,p('任课教师　'+name('users',c.teacherId))+p('录课申请 '+(c.allowRecord?'开放':'关闭')+'　作业上传 '+(c.allowHomework?'开放':'关闭')),act('修改设置','edit',c.id)),'暂无班级。'));
+return heading('班级与课堂设置')+act('从图片或表格录入','scanOpen')+(canNew?act('新建班级','new'):'')+f+sec('班级列表',listOr(arr('classes'),c=>card(c.name,p('任课教师　'+name('users',c.teacherId))+p('录课申请 '+(c.allowRecord?'开放':'关闭')+'　作业上传 '+(c.allowHomework?'开放':'关闭')),act('修改设置','edit',c.id)),'暂无班级。'));
 }
 const feeLabel=s=>s.excludeTeacherPay?'免收费 · 教师自带':s.tuitionExempt?'免收费 · 教职工子女':'普通学员';
 const feeField=s=>field('学员类别（仅教务可见）','feeCategory','select',{options:[['standard','普通学员'],['teacherGuest','免收费 · 教师自带'],['staffChild','免收费 · 教职工子女']],value:s.excludeTeacherPay?'teacherGuest':s.tuitionExempt?'staffChild':'standard'},'两类免收费学员均记出勤，均不计入教师结算。已保存的点名保留原类别。');
+let draft=null;
+const tidy=v=>String(v??'').trim();
+function extractRoster(matrix){
+ const norm=v=>tidy(v).replace(/[\s（(].*$/,'').trim();
+ const match=(r,re)=>r.findIndex(v=>re.test(norm(v)));
+ const who=/^(学生姓名|学员姓名|姓名|学生名字|学员名字|学生|学员)$/;
+ const h=matrix.slice(0,25).findIndex(r=>match(r,who)>=0);
+ const head=h<0?[]:matrix[h],ni=match(head,who),ci=match(head,/^(班级|班级名称|班名)$/),ti=match(head,/^(教师|任课教师|老师|任课老师)$/),pi=match(head,/^(电话|联系电话|手机|手机号|手机号码|联系方式)$/),fi=match(head,/^(类别|学员类别|测试类别|收费类别|学员类型)$/),mi=match(head,/^(备注|内部备注)$/);
+ const body=matrix.slice(h+1),first=body.find(r=>r.some(v=>tidy(v)))||[];
+ const title=matrix.slice(0,Math.max(0,h)).flat().map(tidy).find(x=>x.length>2&&!/^序号|姓名$/.test(x));
+ const rows=[];
+ for(const r of body){
+ const raw=tidy(ni<0?r.find(v=>/^[\u3400-\u9fff·]{2,12}$/.test(tidy(v))):r[ni]);if(!raw||/^(小计|合计|总计|姓名|序号|班级|学生姓名)$/.test(raw))continue;
+ const fee=tidy(r[fi]);rows.push({name:raw,category:/自带/.test(fee)?'teacherGuest':/子女/.test(fee)?'staffChild':'standard',note:[r[pi]?'电话 '+tidy(r[pi]):'',tidy(r[mi]),fee&&!/自带|子女|普通/.test(fee)?'原表类别 '+fee:''].filter(Boolean).join('　'),sourceClass:tidy(r[ci])});
+ }
+ return {className:tidy(first[ci])||title||'',teacher:tidy(first[ti]),rows};
+}
+function parseInFrame(){
+ const load=url=>new Promise((ok,no)=>{const s=document.createElement('script');s.src=url;s.onload=ok;s.onerror=()=>no(Error('识别组件下载失败，请检查网络后重试'));document.head.append(s);});
+ onmessage=async e=>{
+ if(e.source!==parent)return;
+ const send=x=>parent.postMessage(x,'*');
+ let worker;
+ try{
+ const {file,image}=e.data;
+ if(!image){
+ await load('https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js');
+ const csv=/\.(csv|tsv|txt)$/i.test(file.name);let input=await file.arrayBuffer();
+ if(csv){try{input=new TextDecoder('utf-8',{fatal:true}).decode(input);}catch{input=new TextDecoder('gb18030').decode(input);}}
+ const wb=XLSX.read(input,{type:csv?'string':'array',sheetRows:301,raw:true});if(wb.SheetNames.length>40)throw Error('请将名册拆成不超过 40 个工作表的文件');
+ const sheets=wb.SheetNames.slice(0,40).map(name=>{const sh=wb.Sheets[name];if(!sh['!ref'])return {name,grid:[]};const range=XLSX.utils.decode_range(sh['!ref']);range.e.r=Math.min(range.e.r,range.s.r+299);range.e.c=Math.min(range.e.c,range.s.c+95);return {name,oversize:XLSX.utils.decode_range(sh['!fullref']||sh['!ref']).e.r-range.s.r>=300,grid:XLSX.utils.sheet_to_json(sh,{header:1,raw:false,range,defval:'',blankrows:false})};});send({sheets});return;
+ }
+ await load('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js');
+ worker=await Tesseract.createWorker('chi_sim',1,{langPath:'https://cdn.jsdelivr.net/npm/@tesseract.js-data/chi_sim@1.0.0/4.0.0_best_int',cacheMethod:'none',logger:m=>send({progress:m.status==='recognizing text'?'识别文字 '+Math.round(m.progress*100)+'%':'正在准备中文识别组件…'})});
+ const img=new Image(),url=URL.createObjectURL(file);img.src=url;await img.decode();URL.revokeObjectURL(url);
+ const cv=document.createElement('canvas'),scale=Math.min(1,2400/Math.max(img.width,img.height));cv.width=Math.round(img.width*scale);cv.height=Math.round(img.height*scale);
+ cv.getContext('2d').drawImage(img,0,0,cv.width,cv.height);
+ await worker.setParameters({tessedit_pageseg_mode:'11'});
+ const {data}=await worker.recognize(cv);
+ const clean=s=>s.replace(/\s/g,'');
+ const hdr=data.lines.find(l=>clean(l.text).includes('姓名'));
+ let lines=data.lines,focused=false;
+ // Find the narrow serial-number column followed by the wider name column.
+ // Sample multiple heights to follow slanted borders in a phone photograph.
+ function nameStrip(canvas){
+ const w=canvas.width,h=canvas.height,ctx=canvas.getContext('2d'),px=ctx.getImageData(0,0,w,h).data,anchors=[];
+ for(let y=Math.floor(h*.08);y<h*.98;y+=Math.max(8,Math.round(h*.034))){
+ const lines=[];let begin=-1;
+ for(let x=Math.floor(w*.02);x<w*.54;x++){
+ let dark=0;for(let j=-8;j<=8;j++){const yy=Math.min(h-1,Math.max(0,y+Math.round(j*h*.001)));const k=(yy*w+x)*4;if(px[k]+px[k+1]+px[k+2]<360)dark++;}
+ if(dark>=14){if(begin<0)begin=x;}else if(begin>=0){lines.push((begin+x-1)/2);begin=-1;}
+ }
+ for(let j=0;j+2<lines.length;j++){const [a,b,c]=lines.slice(j,j+3),sn=(b-a)/w,n=(c-b)/w;if(sn>.018&&sn<.085&&n>Math.max(.066,sn*1.32)&&n<.23){anchors.push([y,b,c]);break;}}
+ }
+ if(anchors.length<8)return null;
+ const mid=a=>[...a].sort((x,y)=>x-y)[Math.floor(a.length/2)],center=mid(anchors.map(a=>(a[1]+a[2])/2));
+ const valid=anchors.filter(a=>Math.abs((a[1]+a[2])/2-center)<w*.052);
+ if(valid.length<7||valid.at(-1)[0]-valid[0][0]<h*.5)return null;
+ const out=document.createElement('canvas');out.width=Math.round(mid(valid.map(a=>a[2]-a[1])));out.height=h;
+ const oc=out.getContext('2d');oc.fillStyle='white';oc.fillRect(0,0,out.width,h);let i=0;
+ for(let y=valid[0][0];y<h;y++){
+ while(i+1<valid.length&&valid[i+1][0]<=y)i++;
+ const a=valid[i],b=valid[i+1]||a,t=b===a?0:(y-a[0])/(b[0]-a[0]),left=Math.round(a[1]+(b[1]-a[1])*t)+4,right=Math.round(a[2]+(b[2]-a[2])*t)-4;
+ if(right<=left)continue;
+ let dark=0,n=0;for(let x=left;x<right;x+=3){const k=(y*w+x)*4;dark+=px[k]+px[k+1]+px[k+2]<360;n++;}if(dark<n*.65)oc.drawImage(canvas,left,y,right-left,1,3,y,out.width-6,1);
+ }
+ return out;
+ }
+ const strip=nameStrip(cv);
+ if(strip){
+ const sc=strip.getContext('2d'),width=strip.width,height=strip.height,im=sc.getImageData(0,0,width,height),pixels=im.data,bands=[];let start=-1,last=-1;
+ for(let y=0;y<height;y++){
+ const sample=[];for(let x=5;x<width-5;x+=3)sample.push(pixels[(y*width+x)*4+1]);
+ sample.sort((a,b)=>a-b);const cut=sample[Math.floor(sample.length*.8)]-42;let count=0;
+ for(let x=0;x<width;x++){const k=(y*width+x)*4,ink=x>4&&x<width-5&&pixels[k+1]<cut;
+ pixels[k]=pixels[k+1]=pixels[k+2]=ink?0:255;if(ink)count++;}
+ if(count>width*.75||count<2){for(let x=0;x<width;x++){const k=(y*width+x)*4;pixels[k]=pixels[k+1]=pixels[k+2]=255;}}
+ else if(count>=4){if(start<0)start=y;last=y;}
+ if(start>=0&&(y-last>4||y===height-1)){if(last-start>=Math.max(6,width*.043)&&last-start<width*.75)bands.push([start,last]);start=-1;}
+ }
+ sc.putImageData(im,0,0);const found=[];
+ await worker.setParameters({tessedit_pageseg_mode:'7'});
+ for(const [top,bottom] of bands.slice(0,250)){
+ const line=document.createElement('canvas');line.width=width+20;line.height=bottom-top+19;
+ const lc=line.getContext('2d');lc.fillStyle='white';lc.fillRect(0,0,line.width,line.height);lc.drawImage(strip,0,top,width,bottom-top+1,10,9,width,bottom-top+1);
+ const item=await worker.recognize(line);found.push({text:item.data.text,sample:line.toDataURL('image/png')});
+ }
+ if(found.length){lines=found;focused=true;}
+ }
+
+ if(!focused&&hdr){
+ const chars=hdr.symbols||[],idx=chars.findIndex(c=>c.text==='姓'),box=idx>=0?chars[idx].bbox:hdr.bbox;
+ const cx=idx>=0?box.x1:(box.x0+box.x1)/2;
+ const width=Math.max((box.y1-box.y0)*6,cv.width*.10);
+ const left=Math.max(0,Math.round(cx-width*.55)),top=hdr.bbox.y1+2;
+ if(top<cv.height-16){
+ const crop=await worker.recognize(cv,{rectangle:{left,top,width:Math.min(cv.width-left,Math.ceil(width)),height:cv.height-top}});
+ lines=crop.data.lines;focused=true;
+ }}
+ const candidates=lines.flatMap(l=>{
+ let txt=clean(l.text);if(!focused)txt=txt.replace(/^\d+[.、]?/,'').split(/[√✓○¥\d]|[|丨]{2}/)[0];
+ const name=txt.replace(/^[|丨]+|[|丨]+$/g,'');
+ if(/姓名|序号|电话|合计|教师|班级|星期|周六/.test(name))return [];
+ const valid=/^[\u3400-\u9fff·]{2,7}$/.test(name);
+ return valid||l.sample?[{name:valid?name:'',sample:l.sample,note:'',category:'standard'}]:[];});
+ send({ocr:true,raw:data.text.slice(0,18000),title:data.lines.map(l=>clean(l.text)).find(s=>/周[一二三四五六日天]|[春秋暑寒].*[班级]|初[一二三]/.test(s))||'',rows:candidates.slice(0,250)});
+ }catch(err){send({error:err.message||'文件无法识别，请重新选择。'});}finally{if(worker)await worker.terminate();}
+ };
+}
+function readRosterFile(file){
+ if(file.size>18*1024*1024)return notify('文件超过 18 MB，请裁剪照片或拆分表格。',true);
+ const photo=file.type.startsWith('image/')||/\.(png|jpeg|jpg|webp|bmp)$/i.test(file.name);
+ const frame=document.createElement('iframe');frame.hidden=true;frame.setAttribute('sandbox','allow-scripts');
+ const old=draft;old.frame?.remove();old.cleanup?.();const progress=document.querySelector('#readProgress');
+ progress.textContent=photo?'正在准备图片识别，首次使用可能需要一分钟…':'正在读取表格…';
+ const done=()=>{window.removeEventListener('message',listen);clearTimeout(timer);frame.remove();};
+ const listen=e=>{if(e.source!==frame.contentWindow||draft!==old)return;const v=e.data;if(v.progress){progress.textContent=v.progress;return;}
+ done();if(v.error){progress.textContent='识别失败：'+String(v.error).slice(0,100)+'。可重新选择文件，或在下方手动添加学员。';return;}
+ if(old.photo)URL.revokeObjectURL(old.photo);old.photo=photo?URL.createObjectURL(file):'';old.fileName=file.name;
+ if(v.sheets){old.sheets=v.sheets;old.sheet=Math.max(0,v.sheets.findIndex(s=>s.grid.slice(0,25).some(r=>r.some(x=>/^(姓名|学员姓名|学生姓名)([（(]|$)/.test(tidy(x))))));applySheet();}
+ else{old.sheets=null;old.raw=v.raw;setRecognition({className:v.title,rows:v.rows});}draw();
+ };
+ const timer=setTimeout(()=>{done();if(draft===old)progress.textContent='识别超时，请重试或先裁剪到姓名列。';},180000);
+ old.cleanup=done;old.frame=frame;window.addEventListener('message',listen);
+ frame.onload=()=>frame.contentWindow.postMessage({file,image:photo},'*');
+ frame.srcdoc='<script>('+parseInFrame.toString()+')();<'+ '/script>';document.body.append(frame);
+}
+function setRecognition(value){
+ const fromFile=(draft.fileName||'').replace(/\.[^.]+$/,'').split(/[_·]/)[0];draft.title=value.className||(/班/.test(fromFile)?fromFile:'');draft.teacher=arr('users').find(u=>u.role==='teacher'&&value.teacher&&[u.name,u.realName,u.alias].includes(value.teacher))?.id||'';
+ draft.rows=value.rows;const found=arr('classes').find(c=>c.name.replace(/\s/g,'')===draft.title.replace(/\s/g,''));
+ draft.classId=found?.id||(role==='admin'?'new':'');draft.mixed=new Set(value.rows.map(r=>r.sourceClass).filter(Boolean)).size>1;
+}
+function applySheet(){draft.raw='';setRecognition(extractRoster(draft.sheets[draft.sheet]?.grid||[]));}
+function scanPage(){
+ const d=draft;if(!d)return empty('请重新选择文件');
+ const target=[...(role==='admin'?[['new','创建新班级']]:[]),...options('classes')];
+ const intro=heading('从图片或表格录入','选择名单照片、Excel 或 CSV，核对后保存。');
+ const source=field('选择名单文件','scanFile','file','accept="image/*,.xlsx,.xls,.csv,.tsv,.txt"')+'<p id="readProgress" role="status"></p>'+p(d.fileName)+(d.photo?'<details open><summary>对照原照片</summary><img style="width:100%;max-height:45vh;object-fit:contain" alt="待核对的名单照片" src="'+esc(d.photo)+'"></details>':'');
+ const sheets=d.sheets?.length>1?choose('选择工作表','scanSheet',d.sheets.map((s,i)=>[i,s.name]),d.sheet):'';
+ const header=choose('录入到哪个班级','scanClass',target,d.classId)+((role==='admin'&&d.classId==='new')?textField('班级名称','scanTitle',d.title)+choose('任课教师（可稍后补充）','scanTeacher',options('users',u=>u.realName||u.name,u=>u.role==='teacher'),d.teacher,false):'');
+ const body=d.rows.map((r,i)=>'<article class="record" data-row="'+i+'">'+(r.sample?'<img style="max-width:100%;max-height:64px" alt="纸册姓名原字" src="'+esc(r.sample)+'">':'')+textField('第 '+(i+1)+' 行 · 学员姓名','scanName',r.name)+(role==='admin'?choose('学员类别','scanCategory',[['standard','普通学员'],['teacherGuest','教师自带 · 免收费'],['staffChild','教职工子女 · 免收费']],r.category)+textField('内部备注 / 联系电话','scanNote',r.note,false):'')+p(r.sourceClass?'原表班级　'+r.sourceClass:'')+act('移除此行','scanRemove',i)+'</article>').join('');
+ const review=sheets+header+(d.sheets?.[d.sheet]?.oversize?p('此工作表超过 300 行，请拆成较小的名册再导入。'):'')+(d.mixed?p('此表含多个班级。请移除其他班的行，再分别保存。'):'')+(d.raw?'<details><summary>查看图片识别原文</summary><p style="white-space:pre-wrap">'+esc(d.raw)+'</p></details>':'')+p('待核对 '+d.rows.length+' 行。请对照原册总人数，漏识的姓名点“补一名学员”。同班同名会跳过，蓝色标记、手写出勤和收费信息请人工核实。')+body+act('补一名学员','scanAdd');
+ return intro+source+form('reviewImport',review,'确认并保存到教务系统','核对班级与名单');
+}
+
 function studentsPage(){
 const x=by('students',editId);
 let f='';
 if(showEditor){
 if(selection==='import')f=form('import',cls()+(role==='admin'?feeField({}):'')+field('学生姓名，每行一人','names','textarea','required placeholder="张小明&#10;李小雨"','从表格复制一列姓名即可。重名请核对。'),'确认导入','批量导入名单');
 else f=form('students',hidden('id',x.id||'')+textField('学生姓名','name',x.name)+cls(x.classId)+(role==='admin'?choose('绑定家长账号','parentId',options('users',u=>u.name,u=>u.role==='parent'),x.parentId,false)+feeField(x)+textField('内部备注（仅教务可见）','note',x.note,false):''),'保存学生信息',x.id?'修改学生':'添加学生');}
-return heading('班级名单')+(role==='admin'?'<details><summary>退班并保留余课</summary>'+form('withdraw',choose('退班学员','studentId',options('students',s=>s.name+' · '+name('classes',s.classId),s=>!!s.classId))+p('保留历史记录与剩余课时，取消后续原班常规课。'),'确认退班')+'</details>':'')+'<div class="actions">'+act('导入名单','import')+(role==='admin'?act('添加一位学生','new'):'')+'</div>'+f+
+return heading('班级名单')+act('从图片或表格录入','scanOpen')+(role==='admin'?'<details><summary>退班并保留余课</summary>'+form('withdraw',choose('退班学员','studentId',options('students',s=>s.name+' · '+name('classes',s.classId),s=>!!s.classId))+p('保留历史记录与剩余课时，取消后续原班常规课。'),'确认退班')+'</details>':'')+'<div class="actions">'+act('导入名单','import')+(role==='admin'?act('添加一位学生','new'):'')+'</div>'+f+
 sec('学生名单',listOr(arr('students'),s=>card(s.name,p(s.guest?'临时学员（仅教务）':s.classId?name('classes',s.classId):'已退班，保留余课')+(role==='admin'?p(s.tuitionExempt?feeLabel(s):'')+p('家长　'+name('users',s.parentId))+p(s.note):''),role==='admin'?act('修改或调班','edit',s.id):''),'尚未录入学生。'));
 }
 function lessonPage(){
@@ -210,7 +355,7 @@ function draw(){
 if(!me){login();return;}
 $('#who').textContent=me.name+' · '+roles[role][0];activeTab=page==='profile'?'profile':page==='home'?'home':'tasks';
 const nav=$('#nav');nav.style.display=me.mustChange?'none':'flex';nav.innerHTML=[['home','首页'],['tasks','全部功能'],['profile','我的账号']].map(([k,t])=>act(t,'open',k,activeTab===k?'chosen':'')).join('');
-const screens={home,tasks,profile,ledger:ledgerPage,payroll:payrollPage,classes:classPage,students:studentsPage,lessons:lessonPage,attendance:rollPage,requests:requestsPage,payments:paymentsPage,files:()=>filePage('files'),homework:()=>filePage('homework'),prints:printPage,messages:messagesPage,accounts:accountsPage,reports:statsPage,audit:auditPage};
+const screens={scan:scanPage,home,tasks,profile,ledger:ledgerPage,payroll:payrollPage,classes:classPage,students:studentsPage,lessons:lessonPage,attendance:rollPage,requests:requestsPage,payments:paymentsPage,files:()=>filePage('files'),homework:()=>filePage('homework'),prints:printPage,messages:messagesPage,accounts:accountsPage,reports:statsPage,audit:auditPage};
 root.innerHTML=(page!=='home'&&page!=='tasks'&&page!=='profile'&&!me.mustChange?'<div class="back">'+act('‹ 返回全部功能','open','tasks','text')+'</div>':'')+(me.mustChange?profile():screens[page]());
 if(role==='admin'&&page==='home'&&!me.mustChange)root.insertAdjacentHTML('beforeend','<div class="section"><a class="secondary" href="./tasks/">工作待办</a></div>');
 }
@@ -227,10 +372,13 @@ if(!res.ok||json.error)throw Error(json.error||'操作失败，请重试。');re
 async function refresh(){
 state=await api('state');me=state.user;if(me){role=me.role;if(me.mustChange)page='profile';}draw();
 }
-function open(k){page=k;selection='';editId='';showEditor=false;lastClass='';notify('');draw();window.scrollTo(0,0);}
+function open(k){if(draft){draft.cleanup?.();if(draft.photo)URL.revokeObjectURL(draft.photo);draft=null;}page=k;selection='';editId='';showEditor=false;lastClass='';notify('');draw();window.scrollTo(0,0);}
 document.addEventListener('click',async e=>{
 const b=e.target.closest('[data-act]');if(!b||busy)return;const {act:a,id}=b.dataset;
 try{
+if(a==='scanOpen'){open('students');draft={rows:[],title:'',teacher:'',classId:role==='admin'?'new':'',fileName:''};page='scan';draw();scrollTo(0,0);return;}
+if(a==='scanAdd'){draft.rows.push({name:'',note:'',category:'standard'});draw();root.querySelectorAll('[name=scanName]')[draft.rows.length-1]?.focus();return;}
+if(a==='scanRemove'){draft.rows.splice(Number(id),1);draw();return;}
 if(a==='copyPay'){const box=root.querySelector('#paySlip');try{await navigator.clipboard.writeText(box.value);notify('已复制，可粘贴给该教师。');}catch{box.focus();box.select();notify('请长按选中的文字并复制。');}return;}
 if(a==='role'){role=id;notify('');login();return;}
 if(a==='showpwd'){const input=b.previousElementSibling;input.type=input.type==='text'?'password':'text';b.textContent=input.type==='text'?'隐藏':'显示';return;}
@@ -246,7 +394,9 @@ if(a==='printStatus'){busy=true;const task=by('prints',id);await api('save',{typ
 }catch(err){notify(err.message,true);}finally{busy=false;}
 });
 document.addEventListener('input',e=>{if(e.target.closest('form[data-form=salaryRates]'))root.querySelector('#paySlip')?.closest('section')?.setAttribute('hidden','');});
+document.addEventListener('input',e=>{if(page!=='scan'||!draft)return;const t=e.target,k=t.name,r=draft.rows[Number(t.closest('[data-row]')?.dataset.row)];if(k==='scanTitle')draft.title=t.value;if(k==='scanTeacher')draft.teacher=t.value;if(r&&['scanName','scanNote','scanCategory'].includes(k))r[{scanName:'name',scanNote:'note',scanCategory:'category'}[k]]=t.value;});
 document.addEventListener('change',e=>{
+if(page==='scan'&&draft){const t=e.target;if(t.name==='scanFile'&&t.files[0])readRosterFile(t.files[0]);if(t.name==='scanClass'){draft.classId=t.value;draw();}if(t.name==='scanSheet'){draft.sheet=Number(t.value);applySheet();draw();}}
 if(e.target.name==='classId'&&['messages','homework'].includes(page)){
 lastClass=e.target.value;const s=root.querySelector('select[name="studentId"]');if(s)s.innerHTML=opts([['',role==='parent'?'请选择':'全班家长'],...options('students',x=>x.name,x=>x.classId===lastClass)]);}
 if(page==='requests'&&e.target.name==='lessonId'&&role==='parent'){
@@ -260,6 +410,7 @@ if(!kind)return;busy=true;if(trigger)trigger.disabled=true;
 try{
 if(kind==='login'){await api('login',{...values,name:values.username,role});page='home';await refresh();notify('');return;}
 if(kind==='password'){if(values.password!==values.confirm)throw Error('两次输入的新密码不同。');await api('password',{oldPassword:values.oldPassword,password:values.password});page='home';await refresh();notify('新密码已保存。');return;}
+if(kind==='reviewImport'){if(draft.sheets?.[draft.sheet]?.oversize)throw Error('本工作表超过 300 行，请拆分后导入');if(new Set(draft.rows.map(r=>r.sourceClass).filter(Boolean)).size>1)throw Error('请一次保存一个班级的名单');const result=await api('save',{type:kind,classId:draft.classId==='new'?'':draft.classId,className:draft.title,teacherId:draft.teacher,rows:draft.rows.map(({name,category,note})=>({name,category,note}))});const skipped=draft.rows.length-result.count;draft.cleanup?.();if(draft.photo)URL.revokeObjectURL(draft.photo);draft=null;page='students';await refresh();notify('已新增 '+result.count+' 名学员，同班同名跳过 '+skipped+' 人。');return;}
 if(kind==='findLedger'){selection=values.studentId;draw();return;}
 if(kind==='salaryFilter'){if(values.start>values.end)throw Error('请核对学期日期');payFilter={...values};draw();return;}
 if(kind==='salaryRates'){
