@@ -1,0 +1,19 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>工作待办 · Luminary Academy 翰鸣苑·鹿呦阁</title><style>
+*{box-sizing:border-box}body{margin:0;color:#23343D;background:#F7F9FA;font:18px/1.55 system-ui,sans-serif}main,nav{max-width:720px;margin:auto;padding:18px}header{background:#293744}a{color:white;text-decoration:none;display:inline-block;padding:8px}h1{font-size:32px}label{display:block;margin:14px 0 3px}input,select,button{font:inherit;width:100%;min-height:48px;border:1px solid #8099A3;border-radius:8px;padding:8px;background:white}button{background:#293744;color:white;margin-top:16px;cursor:pointer}form,article{background:white;padding:16px;margin-bottom:12px;border:1px solid #E1E9EC;border-radius:12px}p{margin:5px 0}#msg{color:#963B36}small{font-size:16px;color:#566870}article button{width:auto;padding:8px 16px}details summary{padding:10px 0;cursor:pointer}
+nav{display:flex;align-items:center;justify-content:space-between;gap:8px;color:white}nav b{font:600 21px system-ui,"PingFang SC","Microsoft YaHei",sans-serif}button{background:#F5D66F;color:#23343D;border-color:#F5D66F}button:hover{background:#F0CB56}article button{background:#E6F2F6;border-color:#8099A3;color:#255B70}</style><header><nav><b>Luminary Academy 翰鸣苑·鹿呦阁</b> <a href="../">‹ 返回教务首页</a></nav></header><main><h1>工作待办</h1><p id="msg" role="status"></p><p>按截止日期查看未完成的工作。</p><h2>待处理</h2><section id="open"></section><details><summary>新增工作</summary><form id="form"><label for="title">要办什么事</label><input id="title" required maxlength="100" placeholder="例如：确认周六教室钥匙"><label for="owner">交给哪位教务</label><select id="owner" required></select><label for="due">最晚完成日期</label><input id="due" type="date" required><button>保存待办</button></form></details><details><summary>已完成的工作</summary><section id="done"></section></details></main><script type="module">
+const el=id=>document.getElementById(id);
+let state, busy=false;
+async function load(){
+const response=await officeFetch('/api/state');if(!response.ok){location.replace('../');return}
+state=await response.json();if(state.user?.role!=='admin'||state.user.mustChange){location.replace('../');return}
+const staff=state.users.filter(x=>x.role==='admin');el('owner').replaceChildren(...staff.map(x=>new Option(x.name,x.id)));el('owner').value=state.user.id;
+for(const [id,finished] of [['open',false],['done',true]]){
+const records=(state.tasks||[]).filter(t=>(t.status==='已完成')===finished).sort((a,b)=>a.due.localeCompare(b.due));
+const nodes=records.map(t=>{const card=document.createElement('article'),name=document.createElement('b'),detail=document.createElement('p'),btn=document.createElement('button');
+name.textContent=t.title;detail.textContent=(staff.find(x=>x.id===t.ownerId)?.name||'')+' · '+t.due+' 前';btn.textContent=finished?'恢复为待处理':'标记已完成';btn.onclick=()=>save({...t,status:finished?'待处理':'已完成'});card.append(name,detail,btn);return card});
+if(!nodes.length){const p=document.createElement('small');p.textContent=finished?'暂无已完成工作':'目前没有待处理工作';nodes.push(p)}el(id).replaceChildren(...nodes);
+}}
+async function save(item){if(busy)return;busy=true;try{const r=await officeFetch('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...item,type:'tasks'})});const data=await r.json();if(!r.ok)throw Error(data.error||'保存失败');el('msg').textContent='已保存';await load();return true}catch(e){el('msg').textContent=e.message}finally{busy=false}}
+el('form').onsubmit=async e=>{e.preventDefault();if(await save({title:el('title').value,ownerId:el('owner').value,due:el('due').value,status:'待处理'})){el('title').value='';el('form').closest('details').open=false}};
+load().catch(()=>el('msg').textContent='暂时无法读取，请刷新后重试');
+</script></html>
