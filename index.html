@@ -75,9 +75,9 @@ const x=by('students',editId);
 let f='';
 if(showEditor){
 if(selection==='import')f=form('import',cls()+field('学生姓名，每行一人','names','textarea','required placeholder="张小明&#10;李小雨"','从表格复制一列姓名即可。重名请核对。'),'确认导入','批量导入名单');
-else f=form('students',hidden('id',x.id||'')+textField('学生姓名','name',x.name)+cls(x.classId)+(role==='admin'?choose('绑定家长账号','parentId',options('users',u=>u.name,u=>u.role==='parent'),x.parentId,false)+textField('内部备注（仅教务可见）','note',x.note,false):''),'保存学生信息',x.id?'修改学生':'添加学生');}
+else f=form('students',hidden('id',x.id||'')+textField('学生姓名','name',x.name)+cls(x.classId)+(role==='admin'?choose('绑定家长账号','parentId',options('users',u=>u.name,u=>u.role==='parent'),x.parentId,false)+field('收费类别（仅教务可见）','feeCategory','select',{options:[['standard','普通学员'],['staffChild','教职工子女 · 免收费']],value:x.tuitionExempt?'staffChild':'standard'},'请在首次点名前设置。已保存的点名沿用当时的收费类别。')+textField('内部备注（仅教务可见）','note',x.note,false):''),'保存学生信息',x.id?'修改学生':'添加学生');}
 return heading('班级名单')+(role==='admin'?'<details><summary>退班并保留余课</summary>'+form('withdraw',choose('退班学员','studentId',options('students',s=>s.name+' · '+name('classes',s.classId),s=>!!s.classId))+p('保留历史记录与剩余课时，取消后续原班常规课。'),'确认退班')+'</details>':'')+'<div class="actions">'+act('导入名单','import')+(role==='admin'?act('添加一位学生','new'):'')+'</div>'+f+
-sec('学生名单',listOr(arr('students'),s=>card(s.name,p(s.guest?'临时学员（仅教务）':s.classId?name('classes',s.classId):'已退班，保留余课')+(role==='admin'?p('家长　'+name('users',s.parentId))+p(s.note):''),role==='admin'?act('修改或调班','edit',s.id):''),'尚未录入学生。'));
+sec('学生名单',listOr(arr('students'),s=>card(s.name,p(s.guest?'临时学员（仅教务）':s.classId?name('classes',s.classId):'已退班，保留余课')+(role==='admin'?p(s.tuitionExempt?'教职工子女 · 免收费':'')+p('家长　'+name('users',s.parentId))+p(s.note):''),role==='admin'?act('修改或调班','edit',s.id):''),'尚未录入学生。'));
 }
 function lessonPage(){
 const x=by('lessons',editId);
@@ -95,7 +95,7 @@ const l=by('lessons',selection);
 if(!l.id)return heading('课堂点名','先选择一节课，再逐人登记出勤。')+listOr(lessons().reverse(),x=>card(lessonName(x),p(lessonDetail(x)),act('开始点名','roll',x.id)),'暂无可点名课程。');
 const people=roster(l);
 const visit=role==='admin'?'<details><summary>添加试听、体验、补课或跨班学员</summary>'+form('visit',hidden('lessonId',l.id)+choose('上课性质','kind',['试听','体验','补课','跨班听课'].map(v=>[v,v]))+studentSelect(false)+textField('首次临时上课：填写实际姓名','guestName','',false)+p('已有学员请从列表选取。新临时学员仅教务可见，不创建账号。'),'加入本节名单')+'</details>':'';
-return heading('课堂点名',lessonName(l))+visit+act('换一节课','open','attendance')+(people.length?form('attendance',hidden('lessonId',l.id)+p('每次实到扣 1 课时。迟到照常计入；请假、缺席扣 0 课时。')+act('其余未点名全部到课','fill')+people.map(s=>{
+return heading('课堂点名',lessonName(l))+visit+act('换一节课','open','attendance')+(people.length?form('attendance',hidden('lessonId',l.id)+p('普通学员每次实到扣 1 课时，免收费学员只记出勤。迟到照常计入；请假、缺席扣 0 课时。')+act('其余未点名全部到课','fill')+people.map(s=>{
 const prev=arr('attendance').find(x=>x.lessonId===l.id&&x.studentId===s.id);
 const leave=arr('requests').some(r=>r.status==='已同意'&&r.lessonId===l.id&&r.studentId===s.id&&['请假','调课'].includes(r.kind));
 return choose(s.name+(l.visitKinds?.[s.id]?' · '+l.visitKinds[s.id]:''),'roll_'+s.id,['到课','迟到','请假','缺席'].map(v=>[v,v]),prev?.status||(leave?'请假':''));}).join(''),'保存点名'):empty('这节课的名单为空，请先录入班级学生。'));
@@ -123,10 +123,10 @@ return card(r.kind+' · '+r.status,p(r.studentId?name('students',r.studentId):na
 }
 function paymentsPage(){
 const transfers=arr('transfers'),people=arr('students');
-const remaining=id=>arr('payments').filter(x=>x.studentId===id).reduce((n,x)=>n+x.hours,0)+transfers.reduce((n,x)=>n+(x.toId===id?x.hours:0)-(x.fromId===id?x.hours:0),0)-arr('attendance').filter(x=>x.studentId===id&&['到课','迟到'].includes(x.status)).length;
+const remaining=id=>arr('payments').filter(x=>x.studentId===id).reduce((n,x)=>n+x.hours,0)+transfers.reduce((n,x)=>n+(x.toId===id?x.hours:0)-(x.fromId===id?x.hours:0),0)-arr('attendance').filter(x=>x.studentId===id&&!x.tuitionExempt&&['到课','迟到'].includes(x.status)).length;
 const selectPerson=options('students',x=>x.name+' · '+(x.guest?'临时学员':name('classes',x.classId)));
 return heading('缴费与课时','每次实到计 1 课时，与课堂时长无关。余额随学员跨课程、跨学期保留。')+
-sec('剩余课时',listOr(people,s=>card(s.name,p((s.guest?'临时学员 · ':'')+'剩余 '+remaining(s.id)+' 课时')),'暂无学员'))+
+sec('剩余课时',listOr(people,s=>card(s.name,p((s.tuitionExempt?'教职工子女免收费 · ':'')+(s.guest?'临时学员 · ':'')+'剩余 '+remaining(s.id)+' 课时')),'暂无学员'))+
 '<details><summary>将余课转给其他学员</summary>'+form('transfer',hidden('transferId',crypto.randomUUID())+choose('转出学员','fromId',selectPerson)+choose('接收学员','toId',selectPerson)+field('转出课时','hours','number','required min="0.01" step="0.01"')+textField('备注','note','',false),'确认转课时')+'</details>'+
 sec('课时转让记录',listOr([...transfers].reverse(),x=>card(name('students',x.fromId)+' → '+name('students',x.toId),p(x.hours+' 课时　'+(x.note||''))),'暂无转让'))+form('payments',studentSelect()+field('实收金额（元）','amount','number','required min="0" step="0.01"')+field('购买课时','hours','number','required min="0" step="0.5"')+textField('备注','note','',false)+p('上学期余课首次录入：金额填 0，课时填实际剩余数，备注写上学期结转。'),'登记缴费','收款或上学期余课结转')+sec('缴费记录',listOr([...arr('payments')].reverse(),x=>card(name('students',x.studentId),p('实收 ¥'+x.amount+'　购买 '+x.hours+' 课时')+p(x.note)+p(String(x.created||'').slice(0,10))),'暂无缴费记录。'));
 }
