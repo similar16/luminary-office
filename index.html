@@ -25,8 +25,11 @@ const empty=txt=>'<p class="empty">'+esc(txt)+'</p>';
 const heading=(a,b='')=>ui('h1',esc(a))+(b?'<p class="muted">'+esc(b)+'</p>':'');
 const tile=(title,desc,key)=>'<button class="tile" data-act="open" data-id="'+key+'"><strong>'+esc(title)+'</strong><span>'+esc(desc)+'</span></button>';
 function login(){
+const usernameField = role === 'admin'
+  ? field('教务人员姓名','username','select',{required:true,options:[['','请选择姓名'], ...['王莉','薛华倩','王海平','徐路钊','高雨彤'].map(name => [name,name])]})
+  : field('用户名','username','text','autocomplete="username" required');
 $('#who').textContent='账号待登录';$('#nav').hidden=true;$('#nav').style.display='none';
-root.innerHTML='<div class="login"><div class="intro">'+heading('选择身份登录','选择您的身份，再填写用户名和密码。')+'</div><div class="roles">'+Object.entries(roles).map(([k,[n,d]])=>'<button type="button" class="role" data-act="role" data-id="'+k+'" aria-pressed="'+(role===k)+'"><strong>'+n+'</strong><span>'+d+'</span></button>').join('')+'</div>'+form('login',field('用户名','username','text','autocomplete="username" required')+'<label class="field">密码<span class="password"><input name="password" type="password" autocomplete="current-password" required><button type="button" class="secondary" data-act="showpwd">显示</button></span></label>','登录'+roles[role][0]+'端')+'</div>';
+root.innerHTML='<div class="login"><div class="intro">'+heading('选择身份登录',role === 'admin' ? '请选择您的姓名，再输入密码。' : '请填写用户名和密码。')+'</div><div class="roles">'+Object.entries(roles).map(([k,[n,d]])=>'<button type="button" class="role" data-act="role" data-id="'+k+'" aria-pressed="'+(role===k)+'"><strong>'+n+'</strong><span>'+d+'</span></button>').join('')+'</div>'+form('login',usernameField+'<label class="field">密码<span class="password"><input name="password" type="password" autocomplete="current-password" required><button type="button" class="secondary" data-act="showpwd">显示</button></span></label>','登录'+roles[role][0]+'端')+'</div>';
 }
 const menus={
 admin:[['lessons','排课与教室','查看课表、安排上课'],['classes','班级管理','创建班级、设置课堂'],['students','学员名单','导入、调班、内部备注'],['attendance','课堂点名','登记与更正出勤'],['requests','申请处理','请假、调课、录课'],['payments','缴费登记','记录缴费和购买课时'],['reports','出勤统计','教师人数、学期次数'],['files','教学资料','查看、上传班级资料'],['homework','学生作业','查看提交的作业'],['messages','家校留言','班级通知和单独留言'],['prints','打印任务','送印与进度'],['accounts','账号管理','发放与重置账号'],['audit','操作记录','查看人员操作明细']],
