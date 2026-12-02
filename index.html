@@ -112,7 +112,7 @@ if(role==='teacher')return teacherHome();
 const queue=lessons().filter(desk.future);
 if(role==='print')return printPage();
 const pending=arr('requests').filter(x=>x.status==='待处理'||x.status==='待审批');
-const shortcut=menus[role].filter(([k])=>role!=='admin'||!['courseDesk','exceptions'].includes(k)).slice(0,4);if(role==='admin')shortcut.unshift(...financeMenus());
+const shortcut=menus[role].filter(([k])=>role!=='admin'||!['courseDesk','exceptions'].includes(k)).slice(0,4);shortcut.unshift(...financeMenus());
 return heading(role==='admin'?'教务工作台':role==='teacher'?'教师工作台':'家长工作台',new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',weekday:'long'}).format(new Date()))+
 (role==='admin'?act('替老师办本班事务','open','courseDesk')+sec('今天需要我处理的事',desk.inbox(3)+act('查看全部异常','open','exceptions')):'')+
 (role==='parent'?sec('孩子的下一节课',desk.nextCards()):sec('最近的课程',queue.length?card(name('classes',queue[0].classId),p(lessonName(queue[0]))+p(lessonDetail(queue[0])),act('打开点名名单','roll',queue[0].id)):empty('暂无后续课程。')))+
@@ -120,7 +120,7 @@ sec('常用操作','<div class="grid">'+shortcut.map(([k,t,d])=>tile(t,d,k)).joi
 }
 function tasks(){
  const items=[...financeMenus(),...menus[role]];
- const groups=[['上课与排班',['courseDesk','attendance','lessons','classes','students']],['家校与资料',['requests','counsel','files','homework','messages','prints']],['教务跟进',['exceptions','ledger','payments','reports','payroll','accounts','audit']]];
+ const groups=[['上课与排班',['courseDesk','attendance','lessons','classes','students']],['家校与资料',['requests','counsel','files','homework','messages','prints']],['教务跟进',['bills','exceptions','ledger','payments','reports','payroll','accounts','audit']]];
  return heading('全部功能')+groups.map(([title,keys])=>{const rows=items.filter(([k])=>keys.includes(k));return rows.length?sec(title,'<div class="grid">'+rows.map(([k,t,d])=>tile(t,d,k)).join('')+'</div>'):'';}).join('');
 }
 function classPage(){
@@ -344,7 +344,37 @@ return '<div id="req-'+esc(r.id)+'">'+card(r.kind+' · '+r.status,p(r.studentId?
 },'目前没有申请。'));
 }
 const present=a=>['到课','迟到','线上到课','线上迟到'].includes(a.status);
-function financeMenus(){return role==='admin'?[['ledger','学员费用核算','按学员查看缴费、逐课出勤与余课'],...(state.canPayroll?[['payroll','教师工资计算器','按学期生成逐堂结算单']]:[])]:[];}
+function billPage(){
+ const admin=role==='admin',bills=arr('bills').slice().sort((a,b)=>Number(b.status==='待核款')-Number(a.status==='待核款')||b.created.localeCompare(a.created));
+ const money=c=>(c/100).toFixed(2);
+ const pricingFields=field('计费方式','pricing','select',{options:[['unit','单次课价 × 课时'],['total','直接填约定总额']],value:'unit'})+
+  '<div data-unit-pricing>'+field('单次课价（元）','unit','number','required min="0.01" step="0.01"')+
+  field('材料费调整（元）','material','number','step="0.01" value="0"','加收填正数，扣减填负数。')+
+  field('其他减免（元）','discount','number','min="0" step="0.01" value="0"')+'</div>'+
+  '<div data-total-pricing hidden>'+field('约定总额（元，含材料费及减免）','total','number','disabled required min="0.01" step="0.01"')+'</div>';
+ const issue=Object.entries(state.feeClasses||{}).map(([org,ids])=>{
+  const students=arr('students').filter(s=>ids.includes(s.classId)&&!s.tuitionExempt);
+  return students.length?'<details class="panel"><summary>'+esc(org)+' · 开账单</summary>'+form('billCreate',hidden('org',org)+hidden('id',crypto.randomUUID())+choose('学员与班级','studentId',students.map(s=>[s.id,s.name+' · '+name('classes',s.classId)]))+field('课时数','hours','number','required min="0.5" step="0.5"')+pricingFields+'<output>应收金额待计算</output>'+field('收费项目','basis','text','required maxlength="160" placeholder="如：春季英语续班"'),'发给家长')+'</details>':'';
+ }).join('');
+ const balances=Object.entries(state.feeBalances||{}).map(([id,h])=>'<details><summary>'+esc(name('students',id)+' · 当前剩余 '+h+' 课时')+'</summary>'+listOr(arr('feeUsage').filter(a=>a.studentId===id).sort((a,b)=>b.date.localeCompare(a.date)),a=>p([a.date,a.course,a.status,'扣 '+a.used+' 课时'].filter(Boolean).join(' · ')),'暂无逐课扣课记录')+'</details>').join('');
+ return heading('缴费账单',admin?'核对实际到账后确认，系统同时登记课时。':'点开孩子的账单即可提交凭证、查看回执。')+act('刷新账单','open','billsRefresh')+balances+issue+listOr(bills,b=>{
+  const fields=hidden('id',b.id)+hidden('revision',b.revision);
+  let body=p(b.org+' · '+b.course+' · '+name('students',b.studentId))+p(b.basis)+p(b.pricing==='total'?'约定总额 ¥'+money(b.amount)+' · 计入 '+b.hours+' 课时':b.hours+' 课时 × ¥'+money(b.unit)+(b.material?(b.material>0?' + 材料费 ¥':' − 材料费 ¥')+money(Math.abs(b.material)):'')+(b.discount?' − 减免 ¥'+money(b.discount):'')+' = ¥'+money(b.amount));
+  if(b.reason&&['需补充','已撤销'].includes(b.status))body+=p('教务说明：'+b.reason);
+  if(b.hasProof)body+='<a class="secondary" data-office-download href="/api/bill/'+esc(b.id)+'/proof">查看缴费截图</a>';
+  if(b.status==='已收款')body+=p(b.method+'实收 ¥'+money(b.amount)+' · '+new Date(b.confirmed).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'}))+p('入账前 '+b.before+' + 本次 '+b.hours+' = 入账后 '+b.after+' 课时');
+  else if(b.status!=='已撤销'){
+   if(!admin&&['待缴费','需补充'].includes(b.status))body+=form('billProof',fields+field('缴费截图','file','file','required accept="image/png,image/jpeg"','可裁去无关交易和余额，最大 3 MB。'),'提交缴费截图');
+   if(admin){
+    if(b.status==='待核款')body+=form('billReview',fields+hidden('action','电子缴费'),'核对到账并确认 ¥'+money(b.amount))+form('billReview',fields+hidden('action','需补充')+textField('需补充什么','reason','','required'),'请家长补充');
+    body+='<details><summary>现金收款或撤销</summary>'+form('billReview',fields+hidden('action','现金'),'现金已收 ¥'+money(b.amount))+form('billReview',fields+hidden('action','撤销账单')+field('撤销原因','reason','text','required'),'撤销这张账单')+'</details>';
+   }
+  }
+  return card(b.status+' · ¥'+money(b.amount),body);
+ },'暂无缴费账单');
+}
+
+function financeMenus(){const bills=state.feeEnabled?[['bills','缴费账单',role==='admin'?'开单、核款、登记现金':'传截图、查看课时回执']]:[];return role==='admin'?[...bills,['ledger','学员费用核算','按学员查看缴费、逐课出勤与余课'],...(state.canPayroll?[['payroll','教师工资计算器','按学期生成逐堂结算单']]:[])]:bills;}
 function ledgerPage(){
  if(role!=='admin')return empty('无权查看');
  const picker=form('findLedger',choose('选择学员','studentId',options('students',s=>s.name+' · '+(s.classId?name('classes',s.classId):'临时或已退班')),selection),'查看明细');
@@ -430,7 +460,7 @@ function draw(){
 if(!me){login();return;}
 $('#who').textContent=me.name+' · '+roles[role][0];activeTab=page==='profile'?'profile':page==='home'?'home':'tasks';
 const nav=$('#nav');nav.style.display=me.mustChange?'none':'flex';nav.innerHTML=[['home','首页'],['tasks','全部功能'],['profile','我的账号']].map(([k,t])=>act(t,'open',k,activeTab===k?'chosen':'')).join('');
-const screens={courseDesk,exceptions:()=>heading('教务异常待办','课前两小时列出尚未确认的家庭，可直接电话核实。')+desk.inbox(),counsel:desk.counsel,scan:scanPage,home,tasks,profile,ledger:ledgerPage,payroll:payrollPage,classes:classPage,students:studentsPage,lessons:lessonPage,attendance:rollPage,requests:requestsPage,payments:paymentsPage,files:()=>filePage('files'),homework:()=>filePage('homework'),prints:printPage,messages:messagesPage,accounts:accountsPage,reports:statsPage,audit:auditPage};
+const screens={bills:billPage,courseDesk,exceptions:()=>heading('教务异常待办','课前两小时列出尚未确认的家庭，可直接电话核实。')+desk.inbox(),counsel:desk.counsel,scan:scanPage,home,tasks,profile,ledger:ledgerPage,payroll:payrollPage,classes:classPage,students:studentsPage,lessons:lessonPage,attendance:rollPage,requests:requestsPage,payments:paymentsPage,files:()=>filePage('files'),homework:()=>filePage('homework'),prints:printPage,messages:messagesPage,accounts:accountsPage,reports:statsPage,audit:auditPage};
 root.innerHTML=(page!=='home'&&page!=='tasks'&&page!=='profile'&&!me.mustChange?'<div class="back">'+act('‹ 返回全部功能','open','tasks','text')+'</div>':'')+(me.mustChange?profile():screens[page]());
 if(page==='attendance')rollSummary();
 if(inWork()&&page!=='courseDesk'&&!me.mustChange){
@@ -460,6 +490,7 @@ function open(k){workClass=workLesson=workTeacher='';if(draft){draft.cleanup?.()
 document.addEventListener('click',async e=>{
 const b=e.target.closest('[data-act]');if(!b||busy)return;const {act:a,id}=b.dataset;
 try{
+if(a==='open'&&id==='billsRefresh'){await refresh();return;}
 if(a==='workClass'||a==='workSwitch'||a==='workFromLesson'){workClass=a==='workSwitch'?'':a==='workFromLesson'?by('lessons',id).classId:id;workLesson=a==='workFromLesson'?id:'';page='courseDesk';showEditor=false;draw();return;}
 if(a==='workPin'){const list=pins();localStorage.setItem(pinsKey(),JSON.stringify(list.includes(workClass)?list.filter(x=>x!==workClass):[...list,workClass]));draw();return;}
 if(a==='workAction'){workAction(id);return;}
@@ -489,6 +520,17 @@ if(a==='logout'){workClass=workLesson=workTeacher='';busy=true;await api('logout
 if(a==='printStatus'){busy=true;const task=by('prints',id);await api('save',{type:'printStatus',id,status:task.status==='已接单'?'已完成':'已接单'});await refresh();notify('打印进度已更新。');}
 }catch(err){notify(err.message,true);}finally{busy=false;}
 });
+document.addEventListener('input',e=>{
+ const f=e.target.closest('form[data-form=billCreate]');if(!f)return;
+ const v=f.elements,totalMode=v.pricing.value==='total';
+ f.querySelector('[data-unit-pricing]').hidden=totalMode;
+ f.querySelector('[data-total-pricing]').hidden=!totalMode;
+ for(const key of ['unit','discount','material'])v[key].disabled=totalMode;
+ v.total.disabled=!totalMode;
+ const toCents=key=>Math.round(Number(v[key].value)*100);
+ const amount=totalMode?toCents('total'):Math.round(toCents('unit')*Number(v.hours.value))+toCents('material')-toCents('discount');
+ f.querySelector('output').textContent=amount>0?'应收 ¥'+(amount/100).toFixed(2):'请核对价格、课时和减免';
+});
 document.addEventListener('input',e=>{if(e.target.id==='counselQuery')desk.filter(e.target.value);});
 document.addEventListener('input',e=>{if(e.target.closest('form[data-form=salaryRates]'))root.querySelector('#paySlip')?.closest('section')?.setAttribute('hidden','');});
 document.addEventListener('input',e=>{if(page!=='scan'||!draft)return;const t=e.target,k=t.name,r=draft.rows[Number(t.closest('[data-row]')?.dataset.row)];if(k==='scanTitle')draft.title=t.value;if(k==='scanTeacher')draft.teacher=t.value;if(r&&['scanName','scanNote','scanCategory'].includes(k))r[{scanName:'name',scanNote:'note',scanCategory:'category'}[k]]=t.value;});
@@ -508,6 +550,15 @@ e.preventDefault();if(busy)return;const f=e.target,kind=f.dataset.form;
 const data=new FormData(f),values=Object.fromEntries(data.entries());const trigger=e.submitter;
 if(!kind)return;busy=true;if(trigger)trigger.disabled=true;
 try{
+if(['billCreate','billProof','billReview'].includes(kind)){
+ if(kind==='billCreate')await api('bill/create',{...values,material:values.material||0,discount:values.discount||0});
+ else if(kind==='billProof')await api('bill/'+values.id+'/proof',data);
+ else{
+  if(['现金','电子缴费'].includes(values.action)&&!confirm('确认已经实际收款？确认后将增加学员课时。'))return;
+  await api('bill/'+values.id+'/review',values);
+ }
+ await refresh();notify(kind==='billProof'?'凭证已提交，等待教务核款。':'账单已更新。');return;
+}
 if(kind==='refCard'){desk.saveCard(values);draw();notify('参考资料已保存到本机。');return;}
 if(kind==='login'){workClass=workLesson=workTeacher='';await api('login',{...values,name:values.username,role});page='home';await refresh();notify('');return;}
 if(kind==='password'){if(values.password!==values.confirm)throw Error('两次输入的新密码不同。');await api('password',{oldPassword:values.oldPassword,password:values.password});page='home';await refresh();notify('新密码已保存。');return;}
