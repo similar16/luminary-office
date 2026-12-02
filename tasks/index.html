@@ -8,7 +8,7 @@ const response=await officeFetch('/api/state');if(!response.ok){location.replace
 state=await response.json();if(state.user?.role!=='admin'||state.user.mustChange){location.replace('../');return}
 const staff=state.users.filter(x=>x.role==='admin');el('owner').replaceChildren(...staff.map(x=>new Option(x.name,x.id)));el('owner').value=state.user.id;
 for(const [id,finished] of [['open',false],['done',true]]){
-const records=(state.tasks||[]).filter(t=>(t.status==='已完成')===finished).sort((a,b)=>a.due.localeCompare(b.due));
+const records=(state.tasks||[]).filter(t=>!(/〔[a-z0-9]+-[a-z0-9]+〕$/.test(t.title))&&(t.status==='已完成')===finished).sort((a,b)=>a.due.localeCompare(b.due));
 const nodes=records.map(t=>{const card=document.createElement('article'),name=document.createElement('b'),detail=document.createElement('p'),btn=document.createElement('button');
 name.textContent=t.title;detail.textContent=(staff.find(x=>x.id===t.ownerId)?.name||'')+' · '+t.due+' 前';btn.textContent=finished?'恢复为待处理':'标记已完成';btn.onclick=()=>save({...t,status:finished?'待处理':'已完成'});card.append(name,detail,btn);return card});
 if(!nodes.length){const p=document.createElement('small');p.textContent=finished?'暂无已完成工作':'目前没有待处理工作';nodes.push(p)}el(id).replaceChildren(...nodes);
