@@ -57,7 +57,7 @@ const studentSelect=(required=true,cl='')=>choose('学生','studentId',options('
 const listOr=(rows,render,label)=>rows.length?'<div class="list">'+rows.map(render).join('')+'</div>':empty(label);
 const sec=(h,body)=>'<section class="section"><h2>'+esc(h)+'</h2>'+body+'</section>';
 let editId='',filterWeek=true,reportStart='',reportEnd='',reportType='teacher',lastClass='',showEditor=false;
-menus.admin.unshift(['exceptions','异常待办','课前回执、出勤差异与待处理申请'],['counsel','咨询资料','课程、学习沟通和南京升学']);
+menus.admin.unshift(['exceptions','异常待办','课前回执、出勤差异与待处理申请'],['resources','公开资料库','按主题查找公开文件、链接和信息'],['counsel','咨询资料','课程、学习沟通和南京升学']);
 const desk=deskTools({arr,by,name,esc,p,card,act,sec,empty,heading,roster,lessons,lessonName,lessonDetail,api,me:()=>me,role:()=>role,refresh,notify,open,
   roll:id=>{page='attendance';selection=id;draw();},editRoom:id=>{page='lessons';editId=id;showEditor=true;draw();document.querySelector('[name=room]')?.focus();},
   requestPage:id=>{open('requests');document.getElementById('req-'+id)?.scrollIntoView({block:'center'});}},adviceCards);
@@ -120,7 +120,7 @@ sec('常用操作','<div class="grid">'+shortcut.map(([k,t,d])=>tile(t,d,k)).joi
 }
 function tasks(){
  const items=[...financeMenus(),...menus[role]];
- const groups=[['上课与排班',['courseDesk','attendance','lessons','classes','students']],['家校与资料',['requests','counsel','files','homework','messages','prints']],['教务跟进',['bills','exceptions','ledger','payments','reports','payroll','accounts','audit']]];
+ const groups=[['上课与排班',['courseDesk','attendance','lessons','classes','students']],['家校与资料',['requests','resources','counsel','files','homework','messages','prints']],['教务跟进',['bills','exceptions','ledger','payments','reports','payroll','accounts','audit']]];
  return heading('全部功能')+groups.map(([title,keys])=>{const rows=items.filter(([k])=>keys.includes(k));return rows.length?sec(title,'<div class="grid">'+rows.map(([k,t,d])=>tile(t,d,k)).join('')+'</div>'):'';}).join('');
 }
 function classPage(){
@@ -425,6 +425,17 @@ sec('剩余课时',listOr(people,s=>card(s.name,p((s.tuitionExempt?feeLabel(s)+'
 '<details><summary>将余课转给其他学员</summary>'+form('transfer',hidden('transferId',crypto.randomUUID())+choose('转出学员','fromId',selectPerson)+choose('接收学员','toId',selectPerson)+field('转出课时','hours','number','required min="0.01" step="0.01"')+textField('备注','note','',false),'确认转课时')+'</details>'+
 sec('课时转让记录',listOr([...transfers].reverse(),x=>card(name('students',x.fromId)+' → '+name('students',x.toId),p(x.hours+' 课时　'+(x.note||''))),'暂无转让'))+form('payments',studentSelect()+field('实收金额（元）','amount','number','required min="0" step="0.01"')+field('购买课时','hours','number','required min="0" step="0.5"')+textField('备注','note','',false)+p('上学期余课首次录入：金额填 0，课时填实际剩余数，备注写上学期结转。'),'登记缴费','收款或上学期余课结转')+sec('缴费记录',listOr([...arr('payments')].reverse(),x=>card(name('students',x.studentId),p('实收 ¥'+x.amount+'　购买 '+x.hours+' 课时')+p(x.note)+p(String(x.created||'').slice(0,10))),'暂无缴费记录。'));
 }
+function resourcePage(){
+ const seeds=[
+  {title:'南京市2027年中考报名通知和政策问答',topic:'南京升学',year:'2027届',source:'南京市招考院',url:'https://edu.nanjing.gov.cn/zb/gzzs/202611/t20261120_6045202.html'},
+  {title:'南京市2026年中考招生政策问答',topic:'南京升学',year:'2026届',source:'南京市教育局',url:'https://edu.nanjing.gov.cn/njsjyj/202604/t20260427_5830812.html'},
+  {title:'各高中学科加试招生计划汇总',topic:'学科加试',year:'2026届',source:'交汇点新闻',url:'https://www.xhby.net/content/s69eaf8eae4b05172eb1e950a.html'}];
+ const items=[...arr('resources').slice().reverse(),...seeds];
+ return heading('公开资料库','两地教务共享。可保存公开文件、原文链接或信息摘要。')+
+ '<details><summary>添加资料</summary>'+form('resourceEntry',textField('标题','title','',true)+field('主题','topic','text','required placeholder="例如：南京升学"')+field('发布单位或来源','source')+field('适用年份','year')+field('原文链接','url','url')+field('信息摘要','note','textarea','maxlength="2000"')+field('附件（选填，最大18 MB）','file','file'),'保存到共享资料库')+'</details>'+
+ '<label class="field">查找资料<input type="search" id="resourceSearch" placeholder="标题、主题、来源或年份"></label>'+
+ items.map(x=>'<div data-resource="'+esc([x.title,x.topic,x.source,x.year,x.note,x.name].filter(Boolean).join(' ').toLowerCase())+'">'+card(x.title,p([x.topic,x.source,x.year].filter(Boolean).join(' · '))+p(x.note)+(x.url?'<a href="'+esc(x.url)+'" target="_blank" rel="noopener">查看原文</a> ':'')+(x.size?'<a data-office-download href="/api/file/'+esc(x.id)+'">下载附件 · '+esc(x.name)+'</a>':''))+'</div>').join('')+'<p id="resourceEmpty" hidden>没有找到匹配的资料</p>';
+}
 function filePage(kind){
 const hw=kind==='homework',can=hw?role==='parent':['admin','teacher'].includes(role);
 const cl=arr('classes').filter(x=>(!inWork()||x.id===workClass)&&(!hw||x.allowHomework)),v=cl.find(x=>x.id===lastClass)?.id||cl[0]?.id||'';
@@ -460,7 +471,7 @@ function draw(){
 if(!me){login();return;}
 $('#who').textContent=me.name+' · '+roles[role][0];activeTab=page==='profile'?'profile':page==='home'?'home':'tasks';
 const nav=$('#nav');nav.style.display=me.mustChange?'none':'flex';nav.innerHTML=[['home','首页'],['tasks','全部功能'],['profile','我的账号']].map(([k,t])=>act(t,'open',k,activeTab===k?'chosen':'')).join('');
-const screens={bills:billPage,courseDesk,exceptions:()=>heading('教务异常待办','课前两小时列出尚未确认的家庭，可直接电话核实。')+desk.inbox(),counsel:desk.counsel,scan:scanPage,home,tasks,profile,ledger:ledgerPage,payroll:payrollPage,classes:classPage,students:studentsPage,lessons:lessonPage,attendance:rollPage,requests:requestsPage,payments:paymentsPage,files:()=>filePage('files'),homework:()=>filePage('homework'),prints:printPage,messages:messagesPage,accounts:accountsPage,reports:statsPage,audit:auditPage};
+const screens={resources:resourcePage,bills:billPage,courseDesk,exceptions:()=>heading('教务异常待办','课前两小时列出尚未确认的家庭，可直接电话核实。')+desk.inbox(),counsel:desk.counsel,scan:scanPage,home,tasks,profile,ledger:ledgerPage,payroll:payrollPage,classes:classPage,students:studentsPage,lessons:lessonPage,attendance:rollPage,requests:requestsPage,payments:paymentsPage,files:()=>filePage('files'),homework:()=>filePage('homework'),prints:printPage,messages:messagesPage,accounts:accountsPage,reports:statsPage,audit:auditPage};
 root.innerHTML=(page!=='home'&&page!=='tasks'&&page!=='profile'&&!me.mustChange?'<div class="back">'+act('‹ 返回全部功能','open','tasks','text')+'</div>':'')+(me.mustChange?profile():screens[page]());
 if(page==='attendance')rollSummary();
 if(inWork()&&page!=='courseDesk'&&!me.mustChange){
@@ -531,7 +542,7 @@ document.addEventListener('input',e=>{
  const amount=totalMode?toCents('total'):Math.round(toCents('unit')*Number(v.hours.value))+toCents('material')-toCents('discount');
  f.querySelector('output').textContent=amount>0?'应收 ¥'+(amount/100).toFixed(2):'请核对价格、课时和减免';
 });
-document.addEventListener('input',e=>{if(e.target.id==='counselQuery')desk.filter(e.target.value);});
+document.addEventListener('input',e=>{if(e.target.id==='resourceSearch'){let any=false;for(const el of root.querySelectorAll('[data-resource]')){el.hidden=!el.dataset.resource.includes(e.target.value.trim().toLowerCase());if(!el.hidden)any=true;}root.querySelector('#resourceEmpty').hidden=any;}if(e.target.id==='counselQuery')desk.filter(e.target.value);});
 document.addEventListener('input',e=>{if(e.target.closest('form[data-form=salaryRates]'))root.querySelector('#paySlip')?.closest('section')?.setAttribute('hidden','');});
 document.addEventListener('input',e=>{if(page!=='scan'||!draft)return;const t=e.target,k=t.name,r=draft.rows[Number(t.closest('[data-row]')?.dataset.row)];if(k==='scanTitle')draft.title=t.value;if(k==='scanTeacher')draft.teacher=t.value;if(r&&['scanName','scanNote','scanCategory'].includes(k))r[{scanName:'name',scanNote:'note',scanCategory:'category'}[k]]=t.value;});
 document.addEventListener('change',e=>{
@@ -558,6 +569,11 @@ if(['billCreate','billProof','billReview'].includes(kind)){
   await api('bill/'+values.id+'/review',values);
  }
  await refresh();notify(kind==='billProof'?'凭证已提交，等待教务核款。':'账单已更新。');return;
+}
+if(kind==='resourceEntry'){
+ if(data.get('file')?.size){data.set('type','resources');await api('upload',data);}
+ else {delete values.file;await api('save',{...values,type:'resources'});}
+ await refresh();notify('已保存，两地教务均可查看。');return;
 }
 if(kind==='refCard'){desk.saveCard(values);draw();notify('参考资料已保存到本机。');return;}
 if(kind==='login'){workClass=workLesson=workTeacher='';await api('login',{...values,name:values.username,role});page='home';await refresh();notify('');return;}
