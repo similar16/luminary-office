@@ -114,6 +114,7 @@ if(role==='print')return printPage();
 const pending=arr('requests').filter(x=>x.status==='待处理'||x.status==='待审批');
 const shortcut=menus[role].filter(([k])=>role!=='admin'||!['courseDesk','exceptions'].includes(k)).slice(0,4);shortcut.unshift(...financeMenus());
 return heading(role==='admin'?'教务工作台':role==='teacher'?'教师工作台':'家长工作台',new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',weekday:'long'}).format(new Date()))+
+(role==='admin'&&state.feeEnabled?tile('待核款 '+arr('bills').filter(x=>x.status==='待核款').length+' 笔','查看凭证，确认到账','pendingBills'):'')+(['admin','parent'].includes(role)?tile('取送回执','进行中 '+arr('handoffs').filter(x=>!['已完成','已取消'].includes(x.status)).length+' 件','handoffs'):'')+
 (role==='admin'?act('替老师办本班事务','open','courseDesk')+sec('今天需要我处理的事',desk.inbox(3)+act('查看全部异常','open','exceptions')):'')+
 (role==='parent'?sec('孩子的下一节课',desk.nextCards()):sec('最近的课程',queue.length?card(name('classes',queue[0].classId),p(lessonName(queue[0]))+p(lessonDetail(queue[0])),act('打开点名名单','roll',queue[0].id)):empty('暂无后续课程。')))+
 sec('常用操作','<div class="grid">'+shortcut.map(([k,t,d])=>tile(t,d,k)).join('')+'</div>');
@@ -344,6 +345,12 @@ return '<div id="req-'+esc(r.id)+'">'+card(r.kind+' · '+r.status,p(r.studentId?
 },'目前没有申请。'));
 }
 const present=a=>['到课','迟到','线上到课','线上迟到'].includes(a.status);
+function handoffPage(){
+ const parent=role==='parent';
+ return heading('取送回执','约定时间按北京时间填写。紧急事项请直接电话联系，页面不会推送微信消息。')+act('刷新进度','open','billsRefresh')+(parent?'<details><summary>新增取送请求</summary>'+form('handoff',choose('孩子','studentId',options('students',s=>s.name))+choose('事项','kind',[['取外卖','取外卖'],['短程接送','短程接送']])+field('约定时间','due','datetime-local','required')+textField('地点、接收人及约定安排','place','',true)+field('联系电话','phone','tel','required'),'提交给教务')+'</details>':'')+listOr(arr('handoffs').slice().sort((a,b)=>Number(['已完成','已取消'].includes(a.status))-Number(['已完成','已取消'].includes(b.status))||a.due.localeCompare(b.due)),x=>{
+ const action=parent?(x.status==='待接单'?['取消请求','已取消']:x.status==='待家长确认'?['我已核实交接完成','已完成']:null):(x.status==='待接单'?['我来接单','已接单']:x.status==='已接单'&&x.owner===me.id?['已交接，请家长确认','待家长确认']:null);
+ return card(name('students',x.studentId)+' · '+x.kind+' · '+x.status,p(x.due.replace('T',' ')+'　'+x.place)+p(x.ownerName?'经办教务：'+x.ownerName:'尚无教务接单')+p(x.status==='待接单'&&Date.parse(x.due+':00+08:00')-Date.now()<1800000?'临近或已到约定时间，请电话核实。':'')+'<a href="tel:'+esc(x.phone.replace(/[^+0-9]/g,''))+'">联系家长 '+esc(x.phone)+'</a>',action?form('handoff',hidden('id',x.id)+hidden('action',action[1]),action[0]):'');},'暂无取送请求');
+}
 function billPage(){
  const admin=role==='admin',bills=arr('bills').slice().sort((a,b)=>Number(b.status==='待核款')-Number(a.status==='待核款')||b.created.localeCompare(a.created));
  const money=c=>(c/100).toFixed(2);
@@ -357,7 +364,7 @@ function billPage(){
   return students.length?'<details class="panel"><summary>'+esc(org)+' · 开账单</summary>'+form('billCreate',hidden('org',org)+hidden('id',crypto.randomUUID())+choose('学员与班级','studentId',students.map(s=>[s.id,s.name+' · '+name('classes',s.classId)]))+field('课时数','hours','number','required min="0.5" step="0.5"')+pricingFields+'<output>应收金额待计算</output>'+field('收费项目','basis','text','required maxlength="160" placeholder="如：春季英语续班"'),'发给家长')+'</details>':'';
  }).join('');
  const balances=Object.entries(state.feeBalances||{}).map(([id,h])=>'<details><summary>'+esc(name('students',id)+' · 当前剩余 '+h+' 课时')+'</summary>'+listOr(arr('feeUsage').filter(a=>a.studentId===id).sort((a,b)=>b.date.localeCompare(a.date)),a=>p([a.date,a.course,a.status,'扣 '+a.used+' 课时'].filter(Boolean).join(' · ')),'暂无逐课扣课记录')+'</details>').join('');
- return heading('缴费账单',admin?'核对实际到账后确认，系统同时登记课时。':'点开孩子的账单即可提交凭证、查看回执。')+act('刷新账单','open','billsRefresh')+balances+issue+listOr(bills,b=>{
+ return heading('缴费账单',admin?'核对实际到账后确认，系统同时登记课时。':'点开孩子的账单即可提交凭证、查看回执。')+act('刷新账单','open','billsRefresh')+(page==='pendingBills'?act('查看全部账单','open','bills'):balances+issue)+listOr(page==='pendingBills'?bills.filter(b=>b.status==='待核款'):bills,b=>{
   const fields=hidden('id',b.id)+hidden('revision',b.revision);
   let body=p(b.org+' · '+b.course+' · '+name('students',b.studentId))+p(b.basis)+p(b.pricing==='total'?'约定总额 ¥'+money(b.amount)+' · 计入 '+b.hours+' 课时':b.hours+' 课时 × ¥'+money(b.unit)+(b.material?(b.material>0?' + 材料费 ¥':' − 材料费 ¥')+money(Math.abs(b.material)):'')+(b.discount?' − 减免 ¥'+money(b.discount):'')+' = ¥'+money(b.amount));
   if(b.reason&&['需补充','已撤销'].includes(b.status))body+=p('教务说明：'+b.reason);
@@ -471,7 +478,7 @@ function draw(){
 if(!me){login();return;}
 $('#exitAccount').hidden=false;$('#who').textContent=me.name+' · '+roles[role][0];activeTab=page==='profile'?'profile':page==='home'?'home':'tasks';
 const nav=$('#nav');nav.hidden=!!me.mustChange;nav.style.display=me.mustChange?'none':'flex';nav.innerHTML=[['home','首页'],['tasks','全部功能'],['profile','我的账号']].map(([k,t])=>act(t,'open',k,activeTab===k?'chosen':'')).join('');
-const screens={resources:resourcePage,bills:billPage,courseDesk,exceptions:()=>heading('教务异常待办','课前两小时列出尚未确认的家庭，可直接电话核实。')+desk.inbox(),counsel:desk.counsel,scan:scanPage,home,tasks,profile,ledger:ledgerPage,payroll:payrollPage,classes:classPage,students:studentsPage,lessons:lessonPage,attendance:rollPage,requests:requestsPage,payments:paymentsPage,files:()=>filePage('files'),homework:()=>filePage('homework'),prints:printPage,messages:messagesPage,accounts:accountsPage,reports:statsPage,audit:auditPage};
+const screens={pendingBills:billPage,handoffs:handoffPage,resources:resourcePage,bills:billPage,courseDesk,exceptions:()=>heading('教务异常待办','课前两小时列出尚未确认的家庭，可直接电话核实。')+desk.inbox(),counsel:desk.counsel,scan:scanPage,home,tasks,profile,ledger:ledgerPage,payroll:payrollPage,classes:classPage,students:studentsPage,lessons:lessonPage,attendance:rollPage,requests:requestsPage,payments:paymentsPage,files:()=>filePage('files'),homework:()=>filePage('homework'),prints:printPage,messages:messagesPage,accounts:accountsPage,reports:statsPage,audit:auditPage};
 root.innerHTML=(page!=='home'&&page!=='tasks'&&page!=='profile'&&!me.mustChange?'<div class="back">'+act('‹ 返回全部功能','open','tasks','text')+'</div>':'')+(me.mustChange?profile():screens[page]());
 if(page==='attendance')rollSummary();
 if(inWork()&&page!=='courseDesk'&&!me.mustChange){
@@ -572,6 +579,7 @@ if(['billCreate','billProof','billReview'].includes(kind)){
  }
  await refresh();notify(kind==='billProof'?'凭证已提交，等待教务核款。':'账单已更新。');return;
 }
+if(kind==='handoff'){await api('save',{...values,type:'handoffs'});await refresh();notify('取送回执已更新。');return;}
 if(kind==='resourceEntry'){
  if(data.get('file')?.size){data.set('type','resources');await api('upload',data);}
  else {delete values.file;await api('save',{...values,type:'resources'});}
