@@ -4,10 +4,15 @@ async function officeFetch(path, options = {}) {
   const headers = new Headers(options.headers);
   const token = sessionStorage.getItem(sessionKey);
   if (token) headers.set('x-office-session', token);
+  const logout = path === '/api/logout';
+  if (logout) sessionStorage.removeItem(sessionKey);
   const response = await fetch(officeBase + path.slice('/api/'.length), {...options, headers, credentials:'omit'});
+  if (logout) return response;
+  if (sessionStorage.getItem(sessionKey) !== token) throw Error('账号已切换，请重新操作。');
   const next = response.headers.get('x-office-session');
   if (next) sessionStorage.setItem(sessionKey, next);
   if (next === '' || response.status === 401) sessionStorage.removeItem(sessionKey);
+  if (token && response.status === 401 && path !== '/api/login') window.dispatchEvent(new Event('office-session-expired'));
   return response;
 }
 document.addEventListener('click', async event => {
@@ -26,3 +31,4 @@ document.addEventListener('click', async event => {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   } catch (err) { alert(err.message); }
 });
+
